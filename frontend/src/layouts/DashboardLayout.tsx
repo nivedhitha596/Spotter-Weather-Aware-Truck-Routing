@@ -91,8 +91,16 @@ export const DashboardLayout: React.FC = () => {
           <div className="mt-2.5 space-y-1 text-[11px] text-slate-400">
             <div className="flex items-center justify-between">
               <span>Mapbox Engine</span>
-              <span className={health?.mapbox_configured ? 'text-teal-300' : 'text-amber-300'}>
-                {health?.mapbox_configured ? 'Ready' : 'Token Needed'}
+              <span
+                className={
+                  health?.mapbox_configured
+                    ? 'text-teal-300'
+                    : health
+                      ? 'text-amber-300'
+                      : 'text-slate-400'
+                }
+              >
+                {health ? (health.mapbox_configured ? 'Ready' : 'Token Needed') : 'Backend Offline'}
               </span>
             </div>
             <div className="flex items-center justify-between">

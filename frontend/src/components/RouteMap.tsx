@@ -17,8 +17,11 @@ import {
 } from '../utils/risk';
 import type { RiskLevel } from '../types/routing';
 
-const MAPBOX_PUBLIC_TOKEN =
-  (import.meta.env.VITE_MAPBOX_ACCESS_TOKEN as string | undefined)?.trim() || '';
+const RAW_MAPBOX_TOKEN =
+  (import.meta.env.VITE_MAPBOX_ACCESS_TOKEN as string | undefined) || '';
+
+// Strip accidental whitespace or surrounding quotes (common when pasted into Vercel UI)
+const MAPBOX_PUBLIC_TOKEN = RAW_MAPBOX_TOKEN.trim().replace(/^['"]+|['"]+$/g, '').trim();
 
 const HAS_VALID_TOKEN =
   Boolean(MAPBOX_PUBLIC_TOKEN) &&
@@ -635,12 +638,24 @@ const FallbackCorridorCanvas: React.FC<FallbackProps> = ({
         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
         <span>
           {errorMessage || (
-            <>
-              <strong>Mapbox GL JS Token Needed:</strong> Set{' '}
-              <code className="font-mono bg-amber-100 px-1 rounded">VITE_MAPBOX_ACCESS_TOKEN</code>{' '}
-              in <code className="font-mono bg-amber-100 px-1 rounded">frontend/.env</code> to enable
-              live Mapbox vector tiles.
-            </>
+            MAPBOX_PUBLIC_TOKEN &&
+            MAPBOX_PUBLIC_TOKEN !== 'your_mapbox_public_token_here' &&
+            !MAPBOX_PUBLIC_TOKEN.startsWith('pk.') ? (
+              <>
+                <strong>Invalid Mapbox Public Token Format:</strong>{' '}
+                <code className="font-mono bg-amber-100 px-1 rounded">VITE_MAPBOX_ACCESS_TOKEN</code>{' '}
+                must be a Mapbox public token starting with{' '}
+                <code className="font-mono bg-amber-100 px-1 rounded">pk.</code>.
+              </>
+            ) : (
+              <>
+                <strong>Mapbox GL JS Token Needed:</strong> Set{' '}
+                <code className="font-mono bg-amber-100 px-1 rounded">VITE_MAPBOX_ACCESS_TOKEN</code>{' '}
+                in <code className="font-mono bg-amber-100 px-1 rounded">frontend/.env</code> (or
+                Vercel Production Environment Variables and redeploy) to enable live Mapbox vector
+                tiles.
+              </>
+            )
           )}
         </span>
       </div>
