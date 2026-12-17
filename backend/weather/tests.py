@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from weather.services import _fetch_open_meteo_batch
+from weather.services import OPEN_METEO_CACHE_TTL_SECONDS, _fetch_open_meteo_batch
 
 
 class WeatherCheckpointsApiTests(TestCase):
@@ -150,3 +150,31 @@ class WeatherCheckpointsApiTests(TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(mock_get.call_count, 2)
         mock_sleep.assert_called_once_with(1.0)
+
+    @patch("weather.services.requests.get")
+    def test_minimal_variables_ttl_and_diagnostic_logging(self, mock_get):
+        self.assertEqual(OPEN_METEO_CACHE_TTL_SECONDS, 3600)
+
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.headers = {}
+        mock_resp.json.return_value = {
+            "hourly_units": {"snowfall": "inch"},
+            "hourly": {"time": ["2026-12-15T10:00"]},
+        }
+        mock_get.return_value = mock_resp
+
+        with self.assertLogs("weather.services", level="INFO") as logs:
+            _fetch_open_meteo_batch([(41.88, -87.63)])
+            _fetch_open_meteo_batch([(41.88, -87.63)])
+
+        sent_params = mock_get.call_args.kwargs["params"]
+        hourly_fields = sent_params["hourly"].split(",")
+        self.assertNotIn("wind_gusts_10m", hourly_fields)
+        self.assertNotIn("wind_direction_10m", hourly_fields)
+        self.assertEqual(sent_params["forecast_days"], 4)
+
+        joined_logs = "\n".join(logs.output)
+        self.assertIn("weather_cache_summary", joined_logs)
+        self.assertIn("open_meteo_response", joined_logs)
+        self.assertIn("l1_hits=1", joined_logs)

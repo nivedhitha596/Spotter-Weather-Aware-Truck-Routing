@@ -40,8 +40,8 @@ export interface WeatherCheckpoint {
   forecast_time: string;
   temperature_f: number | null;
   wind_mph: number | null;
-  wind_gusts_mph: number | null;
-  wind_direction_deg: number | null;
+  wind_gusts_mph?: number | null;
+  wind_direction_deg?: number | null;
   rain_in_hr: number | null;
   snow_in_hr: number | null;
   weather_code: number | null;

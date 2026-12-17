@@ -10,9 +10,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
+import logging
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 import requests
 from django.conf import settings
 from django.core.cache import cache
@@ -22,7 +24,9 @@ from risk_engine import RiskLevel, assess_checkpoint_risk
 
 from .models import WeatherForecastCache
 
-OPEN_METEO_CACHE_TTL_SECONDS = 1800  # 30 minutes
+logger = logging.getLogger("weather.services")
+
+OPEN_METEO_CACHE_TTL_SECONDS = 3600  # 60 minutes
 OPEN_METEO_COOLDOWN_KEY = "open_meteo:rate_limit_until_v2"
 OPEN_METEO_DEFAULT_COOLDOWN_SECONDS = 60
 OPEN_METEO_CHUNK_SIZE = 40
@@ -118,11 +122,14 @@ def _grid_cache_key(lat: float, lon: float) -> Tuple[str, float, float]:
     return hashlib.md5(raw.encode("utf-8")).hexdigest(), snapped_lat, snapped_lon
 
 
-def _cache_get_shared(cache_key: str) -> Any:
-    """Read from L1 Django cache first, falling back to persistent L2 DB cache."""
+def _cache_get_shared_with_source(cache_key: str) -> tuple[Any, Optional[str]]:
+    """
+    Read from L1 Django cache first, falling back to persistent L2 DB cache.
+    Returns (payload, source) where source is 'l1', 'l2_db', or None.
+    """
     val = cache.get(cache_key)
     if val is not None:
-        return val
+        return val, "l1"
     try:
         now = datetime.now(timezone.utc)
         row = WeatherForecastCache.objects.filter(
@@ -131,11 +138,19 @@ def _cache_get_shared(cache_key: str) -> Any:
         if row is not None:
             remaining = max(1, int((row.expires_at - now).total_seconds()))
             cache.set(cache_key, row.payload, timeout=remaining)
-            return row.payload
-    except (OperationalError, ProgrammingError):
-        # Gracefully fall back to L1 cache if weather table migration hasn't run yet
-        pass
-    return None
+            return row.payload, "l2_db"
+    except (OperationalError, ProgrammingError) as exc:
+        logger.warning(
+            "weather_cache_db_read_error key=%s error=%s",
+            cache_key[:12],
+            type(exc).__name__,
+        )
+    return None, None
+
+
+def _cache_get_shared(cache_key: str) -> Any:
+    val, _ = _cache_get_shared_with_source(cache_key)
+    return val
 
 
 def _cache_set_shared(cache_key: str, payload: Any, ttl_seconds: int) -> None:
@@ -147,13 +162,18 @@ def _cache_set_shared(cache_key: str, payload: Any, ttl_seconds: int) -> None:
             cache_key=cache_key,
             defaults={"payload": payload, "expires_at": expires_at},
         )
-    except (OperationalError, ProgrammingError):
-        pass
+    except (OperationalError, ProgrammingError) as exc:
+        logger.warning(
+            "weather_cache_db_write_error key=%s error=%s",
+            cache_key[:12],
+            type(exc).__name__,
+        )
 
 
-def _extract_429_cooldown(response: Optional[requests.Response]) -> tuple[int, str]:
+def _extract_429_cooldown(response: Optional[requests.Response]) -> tuple[int, str, str]:
     """
     Inspect HTTP 429 headers and Open-Meteo JSON reason to determine a safe cooldown.
+    Returns (cooldown_seconds, detail_reason, category).
     """
     retry_after = (
         _parse_retry_after_seconds(response.headers.get("Retry-After"))
@@ -172,24 +192,29 @@ def _extract_429_cooldown(response: Optional[requests.Response]) -> tuple[int, s
     lower_reason = reason.lower()
     if retry_after is not None and retry_after > 0:
         cooldown = int(min(max(retry_after, 5.0), 600.0))
+        category = "retry_after"
     elif "daily" in lower_reason:
         cooldown = 600
+        category = "daily"
     elif "hourly" in lower_reason:
         cooldown = 300
+        category = "hourly"
     elif "minutely" in lower_reason:
         cooldown = 60
+        category = "minutely"
     else:
         cooldown = OPEN_METEO_DEFAULT_COOLDOWN_SECONDS
+        category = "default"
 
     detail = reason or "Open-Meteo weather API rate limit exceeded (HTTP 429)."
-    return cooldown, detail
+    return cooldown, detail, category
 
 
 def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str, Any]]:
     """
     Fetch Open-Meteo hourly forecasts for checkpoints efficiently:
       - Deduplicates coordinates on a 0.25-degree grid (~17 mi) across all routes
-      - Reuses L1 (LocMem) + L2 (DB) cached forecasts (30-min TTL)
+      - Reuses L1 (LocMem) + L2 (DB) cached forecasts (60-min TTL)
       - Serializes outbound Open-Meteo calls with a lock to avoid parallel bursts
       - Stops retrying immediately on 429 rate limits and sets a shared cooldown
     """
@@ -199,12 +224,18 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
     results: List[Optional[Dict[str, Any]]] = [None] * len(coords)
     missing_indices_by_key: Dict[str, List[int]] = {}
     missing_coords: List[tuple[str, float, float]] = []
+    l1_hits = 0
+    l2_hits = 0
 
     for idx, (lat, lon) in enumerate(coords):
         cache_key, snapped_lat, snapped_lon = _grid_cache_key(lat, lon)
-        cached = _cache_get_shared(cache_key)
+        cached, source = _cache_get_shared_with_source(cache_key)
         if cached is not None:
             results[idx] = cached
+            if source == "l1":
+                l1_hits += 1
+            elif source == "l2_db":
+                l2_hits += 1
         else:
             if cache_key not in missing_indices_by_key:
                 missing_indices_by_key[cache_key] = []
@@ -212,20 +243,36 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
             missing_indices_by_key[cache_key].append(idx)
 
     if not missing_coords:
+        logger.info(
+            "weather_cache_summary checkpoints=%d unique_missing=0 l1_hits=%d l2_db_hits=%d outbound_requests=0",
+            len(coords),
+            l1_hits,
+            l2_hits,
+        )
         return [r for r in results if r is not None]
 
     with _OPEN_METEO_FETCH_LOCK:
         # Re-check shared cache after acquiring lock
         still_missing: List[tuple[str, float, float]] = []
         for cache_key, snapped_lat, snapped_lon in missing_coords:
-            cached = _cache_get_shared(cache_key)
+            cached, source = _cache_get_shared_with_source(cache_key)
             if cached is not None:
                 for target_idx in missing_indices_by_key[cache_key]:
                     results[target_idx] = cached
+                if source == "l1":
+                    l1_hits += len(missing_indices_by_key[cache_key])
+                elif source == "l2_db":
+                    l2_hits += len(missing_indices_by_key[cache_key])
             else:
                 still_missing.append((cache_key, snapped_lat, snapped_lon))
 
         if not still_missing:
+            logger.info(
+                "weather_cache_summary checkpoints=%d unique_missing=0 l1_hits=%d l2_db_hits=%d outbound_requests=0",
+                len(coords),
+                l1_hits,
+                l2_hits,
+            )
             return [r for r in results if r is not None]
 
         # Respect active 429 cooldown across workers
@@ -235,12 +282,31 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
             until_ts = float(cooldown_state.get("until", 0.0))
             if until_ts > now_ts:
                 remaining = max(1, int(round(until_ts - now_ts)))
+                logger.warning(
+                    "open_meteo_cooldown_short_circuit remaining_s=%d checkpoints=%d unique_missing=%d",
+                    remaining,
+                    len(coords),
+                    len(still_missing),
+                )
                 raise WeatherServiceError(
                     f"Open-Meteo weather API rate limit exceeded (HTTP 429). Please wait ~{remaining}s and try again.",
                     status_code=429,
                 )
 
-        for chunk_start in range(0, len(still_missing), OPEN_METEO_CHUNK_SIZE):
+        total_chunks = (len(still_missing) + OPEN_METEO_CHUNK_SIZE - 1) // OPEN_METEO_CHUNK_SIZE
+        outbound_requests = 0
+        upstream_host = urlparse(settings.OPEN_METEO_BASE_URL).netloc or "api.open-meteo.com"
+
+        logger.info(
+            "weather_cache_summary checkpoints=%d unique_missing=%d l1_hits=%d l2_db_hits=%d planned_chunks=%d",
+            len(coords),
+            len(still_missing),
+            l1_hits,
+            l2_hits,
+            total_chunks,
+        )
+
+        for chunk_idx, chunk_start in enumerate(range(0, len(still_missing), OPEN_METEO_CHUNK_SIZE), start=1):
             chunk = still_missing[chunk_start : chunk_start + OPEN_METEO_CHUNK_SIZE]
             if chunk_start > 0:
                 time.sleep(0.5)
@@ -258,8 +324,6 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
                         "rain",
                         "snowfall",
                         "wind_speed_10m",
-                        "wind_gusts_10m",
-                        "wind_direction_10m",
                         "weather_code",
                     ]
                 ),
@@ -267,6 +331,7 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
                 "precipitation_unit": "inch",
                 "temperature_unit": "fahrenheit",
                 "timezone": "UTC",
+                # Keep 4 days (96h) so late-UTC-day departures + multi-hour trips + 0-48h slider never truncate
                 "forecast_days": 4,
             }
 
@@ -277,18 +342,43 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
 
             # Max 2 attempts: never hammer Open-Meteo on HTTP 429
             for attempt in range(2):
+                req_start = time.monotonic()
+                outbound_requests += 1
                 try:
                     response = requests.get(
                         settings.OPEN_METEO_BASE_URL,
                         params=params,
                         timeout=12,
                     )
+                    elapsed_ms = int((time.monotonic() - req_start) * 1000)
+                    retry_after_hdr = response.headers.get("Retry-After")
                     last_response = response
+
+                    reason_preview = ""
+                    if response.status_code != 200:
+                        try:
+                            err_json = response.json()
+                            if isinstance(err_json, dict) and err_json.get("reason"):
+                                reason_preview = str(err_json["reason"])[:160]
+                        except ValueError:
+                            reason_preview = ""
+
+                    logger.info(
+                        "open_meteo_response host=%s chunk=%d/%d coords=%d attempt=%d status=%d elapsed_ms=%d retry_after=%s reason=%s",
+                        upstream_host,
+                        chunk_idx,
+                        total_chunks,
+                        len(chunk),
+                        attempt + 1,
+                        response.status_code,
+                        elapsed_ms,
+                        retry_after_hdr or "none",
+                        reason_preview or "none",
+                    )
+
                     if response.status_code == 429:
                         last_status = 429
-                        retry_after = _parse_retry_after_seconds(
-                            response.headers.get("Retry-After")
-                        )
+                        retry_after = _parse_retry_after_seconds(retry_after_hdr)
                         # Only do 1 brief retry if Retry-After explicitly says <= 3s
                         if attempt == 0 and retry_after is not None and 0 < retry_after <= 3.0:
                             time.sleep(retry_after)
@@ -299,9 +389,21 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
                     payload = response.json()
                     break
                 except requests.RequestException as exc:
+                    elapsed_ms = int((time.monotonic() - req_start) * 1000)
                     last_exc = exc
                     resp_obj = getattr(exc, "response", None) or last_response
-                    if getattr(resp_obj, "status_code", None) == 429:
+                    status_code = getattr(resp_obj, "status_code", None)
+                    logger.warning(
+                        "open_meteo_request_error host=%s chunk=%d/%d attempt=%d status=%s elapsed_ms=%d error=%s",
+                        upstream_host,
+                        chunk_idx,
+                        total_chunks,
+                        attempt + 1,
+                        status_code or "network",
+                        elapsed_ms,
+                        type(exc).__name__,
+                    )
+                    if status_code == 429:
                         last_status = 429
                         last_response = resp_obj
                         break
@@ -313,11 +415,17 @@ def _fetch_open_meteo_batch(coords: List[tuple[float, float]]) -> List[Dict[str,
 
             if payload is None:
                 if last_status == 429:
-                    cooldown, _reason = _extract_429_cooldown(last_response)
+                    cooldown, _reason, category = _extract_429_cooldown(last_response)
                     _cache_set_shared(
                         OPEN_METEO_COOLDOWN_KEY,
                         {"until": time.time() + cooldown},
                         ttl_seconds=cooldown,
+                    )
+                    logger.warning(
+                        "open_meteo_cooldown_activated cooldown_s=%d category=%s outbound_requests=%d",
+                        cooldown,
+                        category,
+                        outbound_requests,
                     )
                     raise WeatherServiceError(
                         f"Open-Meteo weather API rate limit exceeded (HTTP 429). Please wait ~{cooldown}s and try again.",
@@ -379,8 +487,6 @@ def _extract_hour_metrics(
         return default
 
     wind_mph = round(val("wind_speed_10m", 0.0), 1)
-    wind_gusts_mph = round(val("wind_gusts_10m", wind_mph), 1)
-    wind_dir = round(val("wind_direction_10m", 0.0), 0)
 
     rain_raw = val("rain", 0.0)
     precip_raw = val("precipitation", 0.0)
@@ -416,8 +522,6 @@ def _extract_hour_metrics(
         "forecast_time": forecast_time,
         "temperature_f": temp_f,
         "wind_mph": wind_mph,
-        "wind_gusts_mph": wind_gusts_mph,
-        "wind_direction_deg": wind_dir,
         "rain_in_hr": rain_in_hr,
         "snow_in_hr": snow_in_hr,
         "weather_code": weather_code,
@@ -440,8 +544,6 @@ def _unavailable_checkpoint_weather(error_message: str) -> Dict[str, Any]:
         "forecast_time": "",
         "temperature_f": None,
         "wind_mph": None,
-        "wind_gusts_mph": None,
-        "wind_direction_deg": None,
         "rain_in_hr": None,
         "snow_in_hr": None,
         "weather_code": None,
@@ -535,10 +637,12 @@ def enrich_checkpoints_with_weather(
         # Best-effort: serve any checkpoints already in cache, mark others Unavailable
         err_msg = str(exc)
         enriched_fallback: List[Dict[str, Any]] = []
+        cached_served = 0
         for cp, (lat, lon) in zip(checkpoints, coords):
             cache_key, _, _ = _grid_cache_key(lat, lon)
             cached = _cache_get_shared(cache_key)
             if cached is not None:
+                cached_served += 1
                 enriched_fallback.append(
                     _build_checkpoint_payload(
                         cp, cached, load_weight_lbs, slider_origin, horizon
@@ -551,6 +655,13 @@ def enrich_checkpoints_with_weather(
                         **_unavailable_checkpoint_weather(err_msg),
                     }
                 )
+        logger.warning(
+            "weather_fallback_applied status_code=%d total_checkpoints=%d cached_served=%d unavailable=%d",
+            exc.status_code,
+            len(checkpoints),
+            cached_served,
+            len(checkpoints) - cached_served,
+        )
         return enriched_fallback
 
     if len(forecasts) != len(checkpoints):
