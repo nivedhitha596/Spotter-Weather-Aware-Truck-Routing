@@ -87,19 +87,21 @@ export const RouteComparisonCards: React.FC = () => {
                 <div>
                   <div className="text-[10px] font-medium text-slate-500">Severe mi</div>
                   <div className="text-xs font-bold text-red-600 tabular-nums">
-                    {route.risk_summary.severe_miles}
+                    {route.risk_summary.severe_miles ?? 'N/A'}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-medium text-slate-500">High mi</div>
                   <div className="text-xs font-bold text-orange-600 tabular-nums">
-                    {route.risk_summary.high_miles}
+                    {route.risk_summary.high_miles ?? 'N/A'}
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-medium text-slate-500">Avg Risk</div>
                   <div className="text-xs font-bold text-slate-800 tabular-nums">
-                    {route.risk_summary.average_risk.toFixed(2)}
+                    {route.risk_summary.average_risk !== null
+                      ? route.risk_summary.average_risk.toFixed(2)
+                      : 'N/A'}
                   </div>
                 </div>
               </div>

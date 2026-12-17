@@ -6,6 +6,9 @@ Ranks alternative truck routes strictly in order of:
   2. Fewest High miles
   3. Lowest average risk
   4. Shortest travel time
+
+When weather data is temporarily unavailable for checkpoints/routes, never
+fabricate readings or claim a route is weather-safe.
 """
 
 from __future__ import annotations
@@ -27,6 +30,12 @@ def _build_reason(winner: Dict[str, Any], runner_up: Dict[str, Any] | None) -> s
     w_sum = winner["risk_summary"]
     w_name = winner["name"]
 
+    if not w_sum.get("weather_available", True):
+        return (
+            f"Weather forecast data is temporarily unavailable. {w_name} is shown first by shortest "
+            f"travel time ({format_duration(winner['duration_minutes'])}), without weather safety classification."
+        )
+
     if runner_up is None:
         return (
             f"{w_name} is the only available corridor with "
@@ -37,6 +46,12 @@ def _build_reason(winner: Dict[str, Any], runner_up: Dict[str, Any] | None) -> s
 
     r_sum = runner_up["risk_summary"]
     r_name = runner_up["name"]
+
+    if not r_sum.get("weather_available", True):
+        return (
+            f"{w_name} has verified weather coverage ({w_sum['severe_miles']:.1f} severe mi, "
+            f"avg risk {w_sum['average_risk']:.2f}), while {r_name} has unavailable weather data."
+        )
 
     if w_sum.get("no_travel_miles", 0.0) < r_sum.get("no_travel_miles", 0.0):
         return (
@@ -83,11 +98,22 @@ def recommend_routes(routes: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     def sort_key(route: Dict[str, Any]) -> tuple:
         rs = route["risk_summary"]
+        weather_ok = bool(rs.get("weather_available", True))
+        if not weather_ok:
+            return (
+                1,
+                float("inf"),
+                float("inf"),
+                float("inf"),
+                float("inf"),
+                float(route.get("duration_minutes", 0.0)),
+            )
         return (
-            float(rs.get("no_travel_miles", 0.0)),
-            float(rs.get("severe_miles", 0.0)),
-            float(rs.get("high_miles", 0.0)),
-            float(rs.get("average_risk", 1.0)),
+            0,
+            float(rs.get("no_travel_miles") or 0.0),
+            float(rs.get("severe_miles") or 0.0),
+            float(rs.get("high_miles") or 0.0),
+            float(rs.get("average_risk") or 1.0),
             float(route.get("duration_minutes", 0.0)),
         )
 
@@ -97,7 +123,7 @@ def recommend_routes(routes: List[Dict[str, Any]]) -> Dict[str, Any]:
     for idx, route in enumerate(sorted_routes, start=1):
         copy = dict(route)
         copy["rank"] = idx
-        copy["is_recommended"] = idx == 1
+        copy["is_recommended"] = idx == 1 and bool(route["risk_summary"].get("weather_available", True))
         ranked_routes.append(copy)
 
     winner = ranked_routes[0]
@@ -110,30 +136,34 @@ def recommend_routes(routes: List[Dict[str, Any]]) -> Dict[str, Any]:
             "name": r["name"],
             "rank": r["rank"],
             "is_recommended": r["is_recommended"],
+            "weather_available": r["risk_summary"].get("weather_available", True),
             "distance_miles": r["distance_miles"],
             "duration_minutes": r["duration_minutes"],
             "eta_display": format_duration(r["duration_minutes"]),
             "estimated_arrival": r.get("estimated_arrival", ""),
-            "severe_miles": r["risk_summary"]["severe_miles"],
-            "no_travel_miles": r["risk_summary"].get("no_travel_miles", 0.0),
-            "high_miles": r["risk_summary"]["high_miles"],
-            "moderate_miles": r["risk_summary"].get("moderate_miles", 0.0),
-            "low_miles": r["risk_summary"].get("low_miles", 0.0),
-            "average_risk": r["risk_summary"]["average_risk"],
-            "max_risk_level": r["risk_summary"]["max_risk_level"],
+            "severe_miles": r["risk_summary"].get("severe_miles"),
+            "no_travel_miles": r["risk_summary"].get("no_travel_miles"),
+            "high_miles": r["risk_summary"].get("high_miles"),
+            "moderate_miles": r["risk_summary"].get("moderate_miles"),
+            "low_miles": r["risk_summary"].get("low_miles"),
+            "average_risk": r["risk_summary"].get("average_risk"),
+            "max_risk_level": r["risk_summary"].get("max_risk_level", "Unavailable"),
         }
         for r in ranked_routes
     ]
 
+    winner_weather_ok = bool(winner["risk_summary"].get("weather_available", True))
+
     recommendation = {
+        "weather_available": winner_weather_ok,
         "recommended_route_id": winner["id"],
         "recommended_route_name": winner["name"],
         "reason": reason,
-        "severe_miles": winner["risk_summary"]["severe_miles"],
-        "no_travel_miles": winner["risk_summary"].get("no_travel_miles", 0.0),
-        "high_miles": winner["risk_summary"]["high_miles"],
-        "average_risk": winner["risk_summary"]["average_risk"],
-        "max_risk_level": winner["risk_summary"]["max_risk_level"],
+        "severe_miles": winner["risk_summary"].get("severe_miles"),
+        "no_travel_miles": winner["risk_summary"].get("no_travel_miles"),
+        "high_miles": winner["risk_summary"].get("high_miles"),
+        "average_risk": winner["risk_summary"].get("average_risk"),
+        "max_risk_level": winner["risk_summary"].get("max_risk_level", "Unavailable"),
         "eta_minutes": winner["duration_minutes"],
         "eta_display": format_duration(winner["duration_minutes"]),
         "estimated_arrival": winner.get("estimated_arrival", ""),

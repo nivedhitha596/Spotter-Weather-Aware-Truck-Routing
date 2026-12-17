@@ -99,16 +99,21 @@ export const CheckpointTable: React.FC = () => {
                     {formatLocalTime(row.estimated_arrival)}
                   </td>
                   <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
-                    {row.active.condition} ({row.active.temperature_f}°F)
+                    {row.active.condition}
+                    {row.active.temperature_f !== null ? ` (${row.active.temperature_f}°F)` : ''}
                   </td>
                   <td className="px-4 py-3 font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                    {row.active.wind_mph} mph
+                    {row.active.wind_mph !== null ? `${row.active.wind_mph} mph` : 'N/A'}
                   </td>
                   <td className="px-4 py-3 text-slate-700 tabular-nums whitespace-nowrap">
-                    {row.active.rain_in_hr.toFixed(2)} in/hr
+                    {row.active.rain_in_hr !== null
+                      ? `${row.active.rain_in_hr.toFixed(2)} in/hr`
+                      : 'N/A'}
                   </td>
                   <td className="px-4 py-3 text-slate-700 tabular-nums whitespace-nowrap">
-                    {row.active.snow_in_hr.toFixed(2)} in/hr
+                    {row.active.snow_in_hr !== null
+                      ? `${row.active.snow_in_hr.toFixed(2)} in/hr`
+                      : 'N/A'}
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     <RiskBadge level={row.active.risk_level} />

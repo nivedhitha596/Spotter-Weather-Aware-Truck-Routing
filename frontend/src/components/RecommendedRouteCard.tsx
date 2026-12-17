@@ -45,7 +45,10 @@ export const RecommendedRouteCard: React.FC = () => {
               Severe Miles
             </div>
             <div className="mt-1 text-xl font-bold text-white tabular-nums">
-              {rec.severe_miles} <span className="text-xs font-normal text-slate-400">mi</span>
+              {rec.severe_miles ?? 'N/A'}{' '}
+              {rec.severe_miles !== null && (
+                <span className="text-xs font-normal text-slate-400">mi</span>
+              )}
             </div>
           </div>
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3.5">
@@ -53,7 +56,10 @@ export const RecommendedRouteCard: React.FC = () => {
               High Risk Miles
             </div>
             <div className="mt-1 text-xl font-bold text-white tabular-nums">
-              {rec.high_miles} <span className="text-xs font-normal text-slate-400">mi</span>
+              {rec.high_miles ?? 'N/A'}{' '}
+              {rec.high_miles !== null && (
+                <span className="text-xs font-normal text-slate-400">mi</span>
+              )}
             </div>
           </div>
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3.5">
@@ -61,8 +67,10 @@ export const RecommendedRouteCard: React.FC = () => {
               Average Risk
             </div>
             <div className="mt-1 text-xl font-bold text-teal-300 tabular-nums">
-              {rec.average_risk.toFixed(2)}{' '}
-              <span className="text-xs font-normal text-slate-400">/ 5.0</span>
+              {rec.average_risk !== null ? rec.average_risk.toFixed(2) : 'N/A'}{' '}
+              {rec.average_risk !== null && (
+                <span className="text-xs font-normal text-slate-400">/ 5.0</span>
+              )}
             </div>
           </div>
           <div className="rounded-xl bg-slate-900/90 border border-slate-800 p-3.5">
@@ -112,11 +120,13 @@ export const RecommendedRouteCard: React.FC = () => {
                     {row.distance_miles} mi
                   </td>
                   <td className="px-4 py-2.5 tabular-nums text-slate-200">
-                    {row.severe_miles}
+                    {row.severe_miles ?? 'N/A'}
                   </td>
-                  <td className="px-4 py-2.5 tabular-nums text-slate-200">{row.high_miles}</td>
+                  <td className="px-4 py-2.5 tabular-nums text-slate-200">
+                    {row.high_miles ?? 'N/A'}
+                  </td>
                   <td className="px-4 py-2.5 tabular-nums font-semibold text-white">
-                    {row.average_risk.toFixed(2)}
+                    {row.average_risk !== null ? row.average_risk.toFixed(2) : 'N/A'}
                   </td>
                   <td className="px-4 py-2.5 tabular-nums text-slate-300">
                     {row.eta_display}

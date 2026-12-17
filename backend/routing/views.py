@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from risk_engine import assess_checkpoint_risk, summarize_route_risk
-from weather.services import WeatherServiceError, enrich_checkpoints_with_weather
+from weather.services import enrich_checkpoints_with_weather
 
 from .models import PlannedRouteHistory
 from .recommendation import format_duration, recommend_routes
@@ -101,19 +101,39 @@ class PlanRouteView(APIView):
             for route in base_routes
         ]
 
-        # Batch-fetch Open-Meteo across all routes in one consolidated deduplicated pass
+        # Batch-fetch Open-Meteo across all routes in one consolidated deduplicated pass.
+        # On temporary weather outage (e.g., HTTP 429), keep Mapbox route alternatives
+        # available while flagging affected checkpoints explicitly as Unavailable.
         combined_checkpoints = [cp for cps in route_raw_checkpoints for cp in cps]
-        try:
-            enriched_combined = enrich_checkpoints_with_weather(
-                checkpoints=combined_checkpoints,
-                load_weight_lbs=load_weight_lbs,
-                base_departure_utc=departure_utc,
-                forecast_horizon_hours=48,
+        enriched_combined = enrich_checkpoints_with_weather(
+            checkpoints=combined_checkpoints,
+            load_weight_lbs=load_weight_lbs,
+            base_departure_utc=departure_utc,
+            forecast_horizon_hours=48,
+            allow_unavailable=True,
+        )
+
+        weather_errors = [
+            cp["weather_error"]
+            for cp in enriched_combined
+            if not cp.get("weather_available", True) and cp.get("weather_error")
+        ]
+        available_count = sum(1 for cp in enriched_combined if cp.get("weather_available", True))
+        if not enriched_combined or available_count == len(enriched_combined):
+            weather_status = "ok"
+            weather_warning = None
+        elif available_count == 0:
+            weather_status = "unavailable"
+            weather_warning = weather_errors[0] if weather_errors else (
+                "Weather forecast data is temporarily unavailable. Routes are displayed without weather risk scoring."
             )
-        except WeatherServiceError as exc:
-            return Response(
-                {"error": str(exc)},
-                status=exc.status_code,
+        else:
+            weather_status = "partial"
+            weather_warning = (
+                f"Partial weather data: {available_count}/{len(enriched_combined)} checkpoints loaded from cache; "
+                f"remaining checkpoints unavailable ({weather_errors[0]})."
+                if weather_errors
+                else "Partial weather data available."
             )
 
         evaluated_routes = []
@@ -145,27 +165,30 @@ class PlanRouteView(APIView):
         ranked_routes = rec_result["ranked_routes"]
         recommendation = rec_result["recommendation"]
 
-        history_entry = PlannedRouteHistory.objects.create(
-            origin=origin_label,
-            destination=dest_label,
-            origin_lat=o_lat,
-            origin_lon=o_lon,
-            destination_lat=d_lat,
-            destination_lon=d_lon,
-            departure_datetime=departure_utc.isoformat(),
-            load_weight_lbs=load_weight_lbs,
-            checkpoint_interval_miles=interval_miles,
-            recommended_route_name=recommendation["recommended_route_name"],
-            recommended_eta_minutes=recommendation["eta_minutes"],
-            recommended_distance_miles=recommendation["distance_miles"],
-            recommended_average_risk=recommendation["average_risk"],
-            recommended_max_risk=recommendation["max_risk_level"],
-            recommendation_reason=recommendation["reason"],
-            routes_summary=recommendation["risk_comparison"],
-        )
+        plan_id = None
+        if recommendation.get("weather_available", True):
+            history_entry = PlannedRouteHistory.objects.create(
+                origin=origin_label,
+                destination=dest_label,
+                origin_lat=o_lat,
+                origin_lon=o_lon,
+                destination_lat=d_lat,
+                destination_lon=d_lon,
+                departure_datetime=departure_utc.isoformat(),
+                load_weight_lbs=load_weight_lbs,
+                checkpoint_interval_miles=interval_miles,
+                recommended_route_name=recommendation["recommended_route_name"],
+                recommended_eta_minutes=recommendation["eta_minutes"],
+                recommended_distance_miles=recommendation["distance_miles"],
+                recommended_average_risk=recommendation["average_risk"],
+                recommended_max_risk=recommendation["max_risk_level"],
+                recommendation_reason=recommendation["reason"],
+                routes_summary=recommendation["risk_comparison"],
+            )
+            plan_id = history_entry.id
 
         response_payload = {
-            "plan_id": history_entry.id,
+            "plan_id": plan_id,
             "origin": {
                 "label": origin_label,
                 "lat": o_lat,
@@ -179,10 +202,13 @@ class PlanRouteView(APIView):
             "departure_datetime": departure_utc.isoformat(),
             "load_weight_lbs": load_weight_lbs,
             "checkpoint_interval_miles": interval_miles,
+            "weather_status": weather_status,
+            "weather_warning": weather_warning,
             "routes": ranked_routes,
             "recommendation": recommendation,
         }
-        cache.set(plan_cache_key, response_payload, timeout=600)
+        if weather_status == "ok":
+            cache.set(plan_cache_key, response_payload, timeout=600)
         return Response(response_payload)
 
 

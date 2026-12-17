@@ -91,14 +91,20 @@ class WeatherCheckpointsApiTests(TestCase):
         }
         mock_get.return_value = mock_resp
 
-        # Two coordinates within the same 0.1-deg weather grid cell trigger only 1 HTTP call
-        out1 = _fetch_open_meteo_batch([(41.8781, -87.6298), (41.8840, -87.6120)])
+        # Two coordinates within the same 0.25-deg weather grid cell trigger only 1 HTTP call
+        out1 = _fetch_open_meteo_batch([(41.88, -87.63), (41.93, -87.66)])
         self.assertEqual(len(out1), 2)
         self.assertEqual(mock_get.call_count, 1)
 
-        # Calling again across requests hits Django cache with 0 additional HTTP calls
-        out2 = _fetch_open_meteo_batch([(41.8781, -87.6298)])
+        # Calling again across requests hits L1 cache with 0 additional HTTP calls
+        out2 = _fetch_open_meteo_batch([(41.88, -87.63)])
         self.assertEqual(len(out2), 1)
+        self.assertEqual(mock_get.call_count, 1)
+
+        # Even after clearing LocMemCache (simulating another Gunicorn worker), DB L2 cache reuses it
+        cache.clear()
+        out3 = _fetch_open_meteo_batch([(41.88, -87.63)])
+        self.assertEqual(len(out3), 1)
         self.assertEqual(mock_get.call_count, 1)
 
     @patch("weather.services.time.sleep")
@@ -107,13 +113,14 @@ class WeatherCheckpointsApiTests(TestCase):
         mock_resp = Mock()
         mock_resp.status_code = 429
         mock_resp.headers = {"Retry-After": "45"}
+        mock_resp.json.return_value = {"reason": "Minutely API request limit exceeded."}
         mock_resp.raise_for_status.side_effect = requests.HTTPError(
             "429 Too Many Requests", response=mock_resp
         )
         mock_get.return_value = mock_resp
 
         client = APIClient()
-        # Retry-After > 5s fails fast after 1 attempt and activates cooldown
+        # Retry-After > 3s fails fast after 1 attempt and activates cooldown
         resp1 = client.get("/api/weather/checkpoints/", {"lat": 40.0, "lon": -90.0})
         self.assertEqual(resp1.status_code, 429)
         self.assertIn("rate limit", resp1.data["error"].lower())
@@ -126,10 +133,10 @@ class WeatherCheckpointsApiTests(TestCase):
 
     @patch("weather.services.time.sleep")
     @patch("weather.services.requests.get")
-    def test_open_meteo_exponential_backoff_recovery(self, mock_get, mock_sleep):
+    def test_open_meteo_brief_retry_after_recovery(self, mock_get, mock_sleep):
         resp_429 = Mock()
         resp_429.status_code = 429
-        resp_429.headers = {}
+        resp_429.headers = {"Retry-After": "1"}
 
         resp_ok = Mock()
         resp_ok.status_code = 200

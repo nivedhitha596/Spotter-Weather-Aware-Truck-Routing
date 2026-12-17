@@ -26,8 +26,8 @@ export const WeatherForecastChart: React.FC = () => {
         mileLabel: `${cp.distance_from_start_miles} mi`,
         mile: cp.distance_from_start_miles,
         wind: fc.wind_mph,
-        rain: Number(fc.rain_in_hr.toFixed(2)),
-        snow: Number(fc.snow_in_hr.toFixed(2)),
+        rain: fc.rain_in_hr !== null ? Number(fc.rain_in_hr.toFixed(2)) : null,
+        snow: fc.snow_in_hr !== null ? Number(fc.snow_in_hr.toFixed(2)) : null,
         riskScore: fc.risk_score,
         riskLevel: fc.risk_level,
       };

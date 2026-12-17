@@ -45,10 +45,17 @@ export const RISK_COLORS: Record<
     border: 'border-red-300',
     dot: 'bg-red-900',
   },
+  Unavailable: {
+    hex: '#64748B',
+    bg: 'bg-slate-100',
+    text: 'text-slate-600',
+    border: 'border-slate-300',
+    dot: 'bg-slate-400',
+  },
 };
 
 export function getRiskStyle(level: RiskLevel | string) {
-  return RISK_COLORS[(level as RiskLevel) || 'Low'] ?? RISK_COLORS.Low;
+  return RISK_COLORS[(level as RiskLevel) || 'Unavailable'] ?? RISK_COLORS.Unavailable;
 }
 
 export function getCheckpointForecastAtOffset(

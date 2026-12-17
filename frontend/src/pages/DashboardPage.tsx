@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, ShieldCheck, Truck, Wind } from 'lucide-react';
+import { AlertTriangle, Compass, ShieldCheck, Truck, Wind } from 'lucide-react';
 import { CheckpointTable } from '../components/CheckpointTable';
 import { RecommendedRouteCard } from '../components/RecommendedRouteCard';
 import { RouteComparisonCards } from '../components/RouteComparisonCards';
@@ -76,6 +76,15 @@ export const DashboardPage: React.FC = () => {
 
       {plan && (
         <>
+          {plan.weather_warning && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-xs text-amber-900 shadow-xs">
+              <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-amber-600 mt-0.5" />
+              <div>
+                <div className="font-bold">Weather Telemetry Notice</div>
+                <div className="mt-0.5">{plan.weather_warning}</div>
+              </div>
+            </div>
+          )}
           <RecommendedRouteCard />
           <RouteComparisonCards />
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">

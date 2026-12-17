@@ -96,7 +96,7 @@ export const RouteMap: React.FC = () => {
       type: 'FeatureCollection' as const,
       features: selectedRoute.checkpoints.map((cp) => {
         const fc = getCheckpointForecastAtOffset(cp, forecastOffsetHours);
-        const color = RISK_COLORS[fc.risk_level]?.hex ?? RISK_COLORS.Low.hex;
+        const color = RISK_COLORS[fc.risk_level]?.hex ?? RISK_COLORS.Unavailable.hex;
         return {
           type: 'Feature' as const,
           properties: {
@@ -104,13 +104,13 @@ export const RouteMap: React.FC = () => {
             mile: cp.distance_from_start_miles,
             arrival: cp.estimated_arrival,
             forecast_time: fc.forecast_time,
-            wind_mph: fc.wind_mph,
-            rain_in_hr: fc.rain_in_hr,
-            snow_in_hr: fc.snow_in_hr,
-            temperature_f: fc.temperature_f,
+            wind_mph: fc.wind_mph !== null ? `${fc.wind_mph} mph` : 'N/A',
+            rain_in_hr: fc.rain_in_hr !== null ? `${fc.rain_in_hr} in/h` : 'N/A',
+            snow_in_hr: fc.snow_in_hr !== null ? `${fc.snow_in_hr} in/h` : 'N/A',
+            temperature_f: fc.temperature_f !== null ? `${fc.temperature_f}°F` : 'N/A',
             condition: fc.condition,
             risk_level: fc.risk_level,
-            risk_score: fc.risk_score,
+            risk_score: fc.risk_score ?? 0,
             color,
           },
           geometry: {
@@ -135,13 +135,15 @@ export const RouteMap: React.FC = () => {
       const b = cps[i + 1];
       const fcA = getCheckpointForecastAtOffset(a, forecastOffsetHours);
       const fcB = getCheckpointForecastAtOffset(b, forecastOffsetHours);
-      const worst = fcA.risk_score >= fcB.risk_score ? fcA : fcB;
-      const color = RISK_COLORS[worst.risk_level]?.hex ?? RISK_COLORS.Low.hex;
+      const scoreA = fcA.risk_score ?? 0;
+      const scoreB = fcB.risk_score ?? 0;
+      const worst = scoreA >= scoreB ? fcA : fcB;
+      const color = RISK_COLORS[worst.risk_level]?.hex ?? RISK_COLORS.Unavailable.hex;
       features.push({
         type: 'Feature' as const,
         properties: {
           risk_level: worst.risk_level,
-          risk_score: worst.risk_score,
+          risk_score: worst.risk_score ?? 0,
           color,
         },
         geometry: {
@@ -316,11 +318,11 @@ export const RouteMap: React.FC = () => {
                 <strong style="font-size:12px;color:#0F172A;">Mile ${props.mile}</strong>
                 <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${props.color}20;color:${props.color};">${props.risk_level}</span>
               </div>
-              <div style="font-size:11px;color:#475569;margin-bottom:6px;">${props.condition} • ${props.temperature_f}°F</div>
+              <div style="font-size:11px;color:#475569;margin-bottom:6px;">${props.condition} • ${props.temperature_f}</div>
               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:11px;color:#0F172A;">
-                <div><span style="color:#64748B;display:block;font-size:10px;">Wind</span><strong>${props.wind_mph} mph</strong></div>
-                <div><span style="color:#64748B;display:block;font-size:10px;">Rain</span><strong>${props.rain_in_hr} in/h</strong></div>
-                <div><span style="color:#64748B;display:block;font-size:10px;">Snow</span><strong>${props.snow_in_hr} in/h</strong></div>
+                <div><span style="color:#64748B;display:block;font-size:10px;">Wind</span><strong>${props.wind_mph}</strong></div>
+                <div><span style="color:#64748B;display:block;font-size:10px;">Rain</span><strong>${props.rain_in_hr}</strong></div>
+                <div><span style="color:#64748B;display:block;font-size:10px;">Snow</span><strong>${props.snow_in_hr}</strong></div>
               </div>
             </div>
             `
@@ -671,8 +673,8 @@ const FallbackCorridorCanvas: React.FC<FallbackProps> = ({
               const [x2, y2] = project(next.lon, next.lat);
               const fcA = getCheckpointForecastAtOffset(cp, forecastOffsetHours);
               const fcB = getCheckpointForecastAtOffset(next, forecastOffsetHours);
-              const worst = fcA.risk_score >= fcB.risk_score ? fcA : fcB;
-              const stroke = RISK_COLORS[worst.risk_level]?.hex ?? RISK_COLORS.Low.hex;
+              const worst = (fcA.risk_score ?? 0) >= (fcB.risk_score ?? 0) ? fcA : fcB;
+              const stroke = RISK_COLORS[worst.risk_level]?.hex ?? RISK_COLORS.Unavailable.hex;
               return (
                 <line
                   key={`heat-${cp.index}`}

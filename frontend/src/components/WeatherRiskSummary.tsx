@@ -16,9 +16,14 @@ export const WeatherRiskSummary: React.FC = () => {
       active: getCheckpointForecastAtOffset(cp, forecastOffsetHours),
     }));
 
-    const peakWind = Math.max(...cps.map((c) => c.active.wind_mph), 0);
-    const peakRain = Math.max(...cps.map((c) => c.active.rain_in_hr), 0);
-    const peakSnow = Math.max(...cps.map((c) => c.active.snow_in_hr), 0);
+    const windVals = cps.map((c) => c.active.wind_mph).filter((v): v is number => v !== null);
+    const rainVals = cps.map((c) => c.active.rain_in_hr).filter((v): v is number => v !== null);
+    const snowVals = cps.map((c) => c.active.snow_in_hr).filter((v): v is number => v !== null);
+    const hasAnyWeather = windVals.length > 0 || rainVals.length > 0 || snowVals.length > 0;
+
+    const peakWind = windVals.length > 0 ? Math.max(...windVals) : null;
+    const peakRain = rainVals.length > 0 ? Math.max(...rainVals) : null;
+    const peakSnow = snowVals.length > 0 ? Math.max(...snowVals) : null;
     const loadEscalatedCount = selectedRoute.checkpoints.filter((c) => c.load_adjusted).length;
 
     // When slider is at 0h baseline, use exact backend risk_summary;
@@ -29,14 +34,15 @@ export const WeatherRiskSummary: React.FC = () => {
     if (forecastOffsetHours === 0) {
       const rs = selectedRoute.risk_summary;
       buckets = {
-        Low: rs.low_miles,
-        Moderate: rs.moderate_miles,
-        High: rs.high_miles,
-        Severe: rs.severe_only_miles ?? rs.severe_miles,
-        'No Travel': rs.no_travel_miles,
+        Low: rs.low_miles ?? 0,
+        Moderate: rs.moderate_miles ?? 0,
+        High: rs.high_miles ?? 0,
+        Severe: rs.severe_only_miles ?? rs.severe_miles ?? 0,
+        'No Travel': rs.no_travel_miles ?? 0,
+        Unavailable: rs.unavailable_miles ?? 0,
       };
     } else {
-      buckets = { Low: 0, Moderate: 0, High: 0, Severe: 0, 'No Travel': 0 };
+      buckets = { Low: 0, Moderate: 0, High: 0, Severe: 0, 'No Travel': 0, Unavailable: 0 };
       const totalDist = selectedRoute.distance_miles || 0;
       let maxScore = 0;
 
@@ -50,7 +56,7 @@ export const WeatherRiskSummary: React.FC = () => {
         const segMiles = Math.max(0, nextMid - prevMid);
 
         buckets[cp.active.risk_level] += segMiles;
-        if (cp.active.risk_score > maxScore) {
+        if (cp.active.risk_score !== null && cp.active.risk_score > maxScore) {
           maxScore = cp.active.risk_score;
           maxRiskLevel = cp.active.risk_level;
         }
@@ -62,6 +68,7 @@ export const WeatherRiskSummary: React.FC = () => {
     }
 
     return {
+      hasAnyWeather,
       peakWind,
       peakRain,
       peakSnow,
@@ -80,6 +87,9 @@ export const WeatherRiskSummary: React.FC = () => {
     { label: 'High', miles: summary.buckets.High, color: 'bg-orange-500' },
     { label: 'Severe', miles: summary.buckets.Severe, color: 'bg-red-500' },
     { label: 'No Travel', miles: summary.buckets['No Travel'], color: 'bg-red-900' },
+    ...(summary.buckets.Unavailable > 0
+      ? [{ label: 'Unavailable', miles: summary.buckets.Unavailable, color: 'bg-slate-400' }]
+      : []),
   ];
 
   return (
@@ -132,8 +142,14 @@ export const WeatherRiskSummary: React.FC = () => {
             Peak Wind
           </div>
           <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-            {summary.peakWind.toFixed(1)}{' '}
-            <span className="text-xs font-normal text-slate-500">mph</span>
+            {summary.peakWind !== null ? (
+              <>
+                {summary.peakWind.toFixed(1)}{' '}
+                <span className="text-xs font-normal text-slate-500">mph</span>
+              </>
+            ) : (
+              'N/A'
+            )}
           </div>
         </div>
 
@@ -143,8 +159,14 @@ export const WeatherRiskSummary: React.FC = () => {
             Peak Rainfall
           </div>
           <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-            {summary.peakRain.toFixed(2)}{' '}
-            <span className="text-xs font-normal text-slate-500">in/hr</span>
+            {summary.peakRain !== null ? (
+              <>
+                {summary.peakRain.toFixed(2)}{' '}
+                <span className="text-xs font-normal text-slate-500">in/hr</span>
+              </>
+            ) : (
+              'N/A'
+            )}
           </div>
         </div>
 
@@ -154,8 +176,14 @@ export const WeatherRiskSummary: React.FC = () => {
             Peak Snowfall
           </div>
           <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-            {summary.peakSnow.toFixed(2)}{' '}
-            <span className="text-xs font-normal text-slate-500">in/hr</span>
+            {summary.peakSnow !== null ? (
+              <>
+                {summary.peakSnow.toFixed(2)}{' '}
+                <span className="text-xs font-normal text-slate-500">in/hr</span>
+              </>
+            ) : (
+              'N/A'
+            )}
           </div>
         </div>
 

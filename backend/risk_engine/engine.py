@@ -19,6 +19,7 @@ class RiskLevel(str, Enum):
     HIGH = "High"
     SEVERE = "Severe"
     NO_TRAVEL = "No Travel"
+    UNAVAILABLE = "Unavailable"
 
 
 RISK_ORDER: dict[RiskLevel, int] = {
@@ -171,14 +172,18 @@ def summarize_route_risk(
     """
     if not checkpoints:
         return {
-            "severe_miles": 0.0,
-            "no_travel_miles": 0.0,
-            "high_miles": 0.0,
-            "moderate_miles": 0.0,
-            "low_miles": round(max(0.0, total_distance_miles), 2),
-            "average_risk": 1.0,
-            "max_risk_level": RiskLevel.LOW.value,
-            "max_risk_score": 1,
+            "weather_available": False,
+            "weather_partial": False,
+            "unavailable_miles": round(max(0.0, total_distance_miles), 2),
+            "severe_miles": None,
+            "severe_only_miles": None,
+            "no_travel_miles": None,
+            "high_miles": None,
+            "moderate_miles": None,
+            "low_miles": None,
+            "average_risk": None,
+            "max_risk_level": RiskLevel.UNAVAILABLE.value,
+            "max_risk_score": None,
             "has_no_travel": False,
         }
 
@@ -201,8 +206,6 @@ def summarize_route_risk(
             seg_len = max(0.0, next_mid - prev_mid)
             weights.append(seg_len)
 
-    weight_sum = sum(weights) or 1.0
-
     buckets = {
         RiskLevel.LOW.value: 0.0,
         RiskLevel.MODERATE.value: 0.0,
@@ -211,25 +214,53 @@ def summarize_route_risk(
         RiskLevel.NO_TRAVEL.value: 0.0,
     }
 
+    available_weight_sum = 0.0
+    unavailable_miles = 0.0
     weighted_score_sum = 0.0
-    max_score = 1
-    max_level = RiskLevel.LOW.value
+    max_score = 0
+    max_level = RiskLevel.UNAVAILABLE.value
 
     for cp, seg_miles in zip(checkpoints, weights):
-        level = cp.get("risk_level", RiskLevel.LOW.value)
-        score = int(cp.get("risk_score", 1))
-        if level not in buckets:
-            level = RiskLevel.LOW.value
+        is_available = cp.get("weather_available", True)
+        level = cp.get("risk_level")
+        raw_score = cp.get("risk_score")
+
+        if not is_available or level == RiskLevel.UNAVAILABLE.value or raw_score is None or level not in buckets:
+            unavailable_miles += seg_miles
+            continue
+
+        score = int(raw_score)
         buckets[level] += seg_miles
+        available_weight_sum += seg_miles
         weighted_score_sum += score * seg_miles
         if score > max_score:
             max_score = score
             max_level = level
 
+    if available_weight_sum <= 0.0:
+        return {
+            "weather_available": False,
+            "weather_partial": False,
+            "unavailable_miles": round(unavailable_miles, 2),
+            "severe_miles": None,
+            "severe_only_miles": None,
+            "no_travel_miles": None,
+            "high_miles": None,
+            "moderate_miles": None,
+            "low_miles": None,
+            "average_risk": None,
+            "max_risk_level": RiskLevel.UNAVAILABLE.value,
+            "max_risk_score": None,
+            "has_no_travel": False,
+        }
+
     severe_only = buckets[RiskLevel.SEVERE.value]
     no_travel = buckets[RiskLevel.NO_TRAVEL.value]
 
     return {
+        "weather_available": True,
+        "weather_partial": unavailable_miles > 0.0,
+        "unavailable_miles": round(unavailable_miles, 2),
         # Severe miles includes Severe + No Travel exposure for safety ranking,
         # while also exposing no_travel_miles explicitly.
         "severe_miles": round(severe_only + no_travel, 2),
@@ -238,7 +269,7 @@ def summarize_route_risk(
         "high_miles": round(buckets[RiskLevel.HIGH.value], 2),
         "moderate_miles": round(buckets[RiskLevel.MODERATE.value], 2),
         "low_miles": round(buckets[RiskLevel.LOW.value], 2),
-        "average_risk": round(weighted_score_sum / weight_sum, 2),
+        "average_risk": round(weighted_score_sum / available_weight_sum, 2),
         "max_risk_level": max_level,
         "max_risk_score": max_score,
         "has_no_travel": no_travel > 0.0,

@@ -291,3 +291,95 @@ class CheckpointAndPlanApiTests(TestCase):
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(mock_weather.call_count, 1)
         self.assertEqual(mock_directions.call_count, 1)
+
+    @patch("weather.services._fetch_open_meteo_batch")
+    @patch("routing.views.fetch_alternative_routes")
+    @patch("routing.views.resolve_place_coordinates")
+    def test_plan_route_handles_open_meteo_429_gracefully_without_fake_weather(
+        self, mock_resolve, mock_directions, mock_weather
+    ):
+        from weather.services import WeatherServiceError
+
+        mock_resolve.side_effect = lambda text, coords=None: (
+            ("Chicago, Illinois, United States", 41.8781, -87.6298)
+            if "Chicago" in text
+            else ("Minneapolis, Minnesota, United States", 44.9778, -93.2650)
+        )
+        mock_directions.return_value = [
+            {
+                "id": "route-1",
+                "name": "Route 1",
+                "summary": "Via I-90 W",
+                "color": "#0D9488",
+                "distance_miles": 408.0,
+                "duration_seconds": 21600.0,
+                "duration_minutes": 360.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-87.6298, 41.8781], [-93.265, 44.9778]],
+                },
+            },
+            {
+                "id": "route-2",
+                "name": "Route 2",
+                "summary": "Via I-94 W",
+                "color": "#2563EB",
+                "distance_miles": 415.0,
+                "duration_seconds": 22200.0,
+                "duration_minutes": 370.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-87.6298, 41.8781], [-93.265, 44.9778]],
+                },
+            },
+            {
+                "id": "route-3",
+                "name": "Route 3",
+                "summary": "Via US-52 N",
+                "color": "#D97706",
+                "distance_miles": 430.0,
+                "duration_seconds": 24000.0,
+                "duration_minutes": 400.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-87.6298, 41.8781], [-93.265, 44.9778]],
+                },
+            },
+        ]
+        mock_weather.side_effect = WeatherServiceError(
+            "Open-Meteo weather API rate limit exceeded (HTTP 429). Please wait ~60s and try again.",
+            status_code=429,
+        )
+
+        client = APIClient()
+        resp = client.post(
+            "/api/routes/plan/",
+            {
+                "origin": "Chicago, IL",
+                "destination": "Minneapolis, MN",
+                "departure_date": "2026-12-16",
+                "departure_time": "10:00",
+                "load_weight_lbs": 25000,
+                "checkpoint_interval_miles": 50,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.data["routes"]), 3)
+        self.assertEqual(resp.data["weather_status"], "unavailable")
+        self.assertIn("429", resp.data["weather_warning"])
+
+        # Never fabricate weather readings or classify unavailable routes as Low/safe
+        first_route = resp.data["routes"][0]
+        self.assertFalse(first_route["risk_summary"]["weather_available"])
+        self.assertEqual(first_route["risk_summary"]["max_risk_level"], "Unavailable")
+        self.assertIsNone(first_route["risk_summary"]["severe_miles"])
+        self.assertIsNone(first_route["risk_summary"]["average_risk"])
+        self.assertFalse(first_route["is_recommended"])
+        self.assertIsNone(first_route["checkpoints"][0]["wind_mph"])
+        self.assertEqual(first_route["checkpoints"][0]["risk_level"], "Unavailable")
+
+        # Should not save unverified unavailable-weather plans into Route History
+        self.assertIsNone(resp.data["plan_id"])
+        hist = client.get("/api/routes/history/")
+        self.assertEqual(len(hist.data["history"]), 0)

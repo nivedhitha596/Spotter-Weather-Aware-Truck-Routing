@@ -1,4 +1,4 @@
-export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Severe' | 'No Travel';
+export type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Severe' | 'No Travel' | 'Unavailable';
 
 export type CheckpointInterval = 10 | 25 | 50;
 
@@ -18,13 +18,13 @@ export interface GeocodeResult {
 export interface HourlyForecastPoint {
   offset_hour: number;
   forecast_time: string;
-  wind_mph: number;
-  rain_in_hr: number;
-  snow_in_hr: number;
-  temperature_f: number;
+  wind_mph: number | null;
+  rain_in_hr: number | null;
+  snow_in_hr: number | null;
+  temperature_f: number | null;
   condition: string;
   risk_level: RiskLevel;
-  risk_score: number;
+  risk_score: number | null;
 }
 
 export interface WeatherCheckpoint {
@@ -35,17 +35,19 @@ export interface WeatherCheckpoint {
   progress_pct?: number;
   eta_minutes: number;
   estimated_arrival: string;
+  weather_available?: boolean;
+  weather_error?: string;
   forecast_time: string;
-  temperature_f: number;
-  wind_mph: number;
-  wind_gusts_mph: number;
-  wind_direction_deg: number;
-  rain_in_hr: number;
-  snow_in_hr: number;
-  weather_code: number;
+  temperature_f: number | null;
+  wind_mph: number | null;
+  wind_gusts_mph: number | null;
+  wind_direction_deg: number | null;
+  rain_in_hr: number | null;
+  snow_in_hr: number | null;
+  weather_code: number | null;
   condition: string;
   risk_level: RiskLevel;
-  risk_score: number;
+  risk_score: number | null;
   wind_risk: RiskLevel;
   rain_risk: RiskLevel;
   snow_risk: RiskLevel;
@@ -55,15 +57,18 @@ export interface WeatherCheckpoint {
 }
 
 export interface RouteRiskSummary {
-  severe_miles: number;
-  severe_only_miles?: number;
-  no_travel_miles: number;
-  high_miles: number;
-  moderate_miles: number;
-  low_miles: number;
-  average_risk: number;
+  weather_available?: boolean;
+  weather_partial?: boolean;
+  unavailable_miles?: number;
+  severe_miles: number | null;
+  severe_only_miles?: number | null;
+  no_travel_miles: number | null;
+  high_miles: number | null;
+  moderate_miles: number | null;
+  low_miles: number | null;
+  average_risk: number | null;
   max_risk_level: RiskLevel;
-  max_risk_score: number;
+  max_risk_score: number | null;
   has_no_travel: boolean;
 }
 
@@ -95,27 +100,29 @@ export interface RouteComparisonItem {
   name: string;
   rank: number;
   is_recommended: boolean;
+  weather_available?: boolean;
   distance_miles: number;
   duration_minutes: number;
   eta_display: string;
   estimated_arrival: string;
-  severe_miles: number;
-  no_travel_miles: number;
-  high_miles: number;
-  moderate_miles: number;
-  low_miles: number;
-  average_risk: number;
+  severe_miles: number | null;
+  no_travel_miles: number | null;
+  high_miles: number | null;
+  moderate_miles: number | null;
+  low_miles: number | null;
+  average_risk: number | null;
   max_risk_level: RiskLevel;
 }
 
 export interface RouteRecommendation {
+  weather_available?: boolean;
   recommended_route_id: string;
   recommended_route_name: string;
   reason: string;
-  severe_miles: number;
-  no_travel_miles: number;
-  high_miles: number;
-  average_risk: number;
+  severe_miles: number | null;
+  no_travel_miles: number | null;
+  high_miles: number | null;
+  average_risk: number | null;
   max_risk_level: RiskLevel;
   eta_minutes: number;
   eta_display: string;
@@ -137,12 +144,14 @@ export interface RoutePlanRequest {
 }
 
 export interface RoutePlanResponse {
-  plan_id: number;
+  plan_id: number | null;
   origin: { label: string; lat: number; lon: number };
   destination: { label: string; lat: number; lon: number };
   departure_datetime: string;
   load_weight_lbs: number;
   checkpoint_interval_miles: CheckpointInterval;
+  weather_status?: 'ok' | 'partial' | 'unavailable';
+  weather_warning?: string | null;
   routes: EvaluatedRoute[];
   recommendation: RouteRecommendation;
 }
